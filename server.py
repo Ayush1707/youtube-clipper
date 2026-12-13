@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import mimetypes
 import os
@@ -22,11 +21,6 @@ DOWNLOADS_DIR = BASE_DIR / "downloads"
 DOWNLOADS_DIR.mkdir(exist_ok=True)
 
 PORT = int(os.environ.get("PORT", "8765"))
-# Local default is 127.0.0.1. Set HOST=0.0.0.0 when running in a container or server.
-HOST = os.environ.get("HOST", "127.0.0.1")
-# Optional password gate for hosted use, format "username:password".
-# If unset, no login is required (fine for local use only).
-BASIC_AUTH = os.environ.get("BASIC_AUTH", "").strip()
 
 # Ensure Homebrew binaries are discoverable regardless of shell PATH
 EXTRA_PATHS = ["/opt/homebrew/bin", "/usr/local/bin"]
@@ -97,25 +91,7 @@ class ClipperHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def check_auth(self) -> bool:
-        """Return True if the request may proceed. Sends 401 and returns False otherwise."""
-        if not BASIC_AUTH:
-            return True
-        expected = "Basic " + base64.b64encode(BASIC_AUTH.encode("utf-8")).decode("ascii")
-        if self.headers.get("Authorization", "") == expected:
-            return True
-        body = b'{"error": "Login required"}'
-        self.send_response(401)
-        self.send_header("WWW-Authenticate", 'Basic realm="YouTube Clipper"')
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-        return False
-
     def do_GET(self) -> None:
-        if not self.check_auth():
-            return
         parsed = urlparse(self.path)
 
         if parsed.path in ("/", "/index.html"):
@@ -212,9 +188,12 @@ class ClipperHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", mime or "application/octet-stream")
             self.send_header("Content-Length", str(size))
+            # HTTP headers must be latin-1; use an ASCII fallback plus RFC 5987 UTF-8 name
+            ascii_name = safe_name.encode("ascii", "ignore").decode("ascii").strip() or "clip.mp4"
+            utf8_name = quote(safe_name)
             self.send_header(
                 "Content-Disposition",
-                f'attachment; filename="{safe_name}"',
+                f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{utf8_name}",
             )
             self.end_headers()
             with file_path.open("rb") as f:
@@ -224,8 +203,6 @@ class ClipperHandler(BaseHTTPRequestHandler):
         self.send_json({"error": "Not found"}, 404)
 
     def do_POST(self) -> None:
-        if not self.check_auth():
-            return
         parsed = urlparse(self.path)
         if parsed.path != "/api/clip":
             self.send_json({"error": "Not found"}, 404)
@@ -409,10 +386,8 @@ class ClipperHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    server = ThreadingHTTPServer((HOST, PORT), ClipperHandler)
-    print(f"YouTube Clipper running at http://{HOST}:{PORT}")
-    if BASIC_AUTH:
-        print("Login is enabled (BASIC_AUTH is set).")
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), ClipperHandler)
+    print(f"YouTube Clipper running at http://127.0.0.1:{PORT}")
     print(f"Clips are saved to: {DOWNLOADS_DIR}")
     try:
         server.serve_forever()
