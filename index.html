@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube Clipper</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --card: #181b23;
+      --border: #2a2f3d;
+      --text: #eef1f7;
+      --muted: #939bb0;
+      --accent: #ff3b5c;
+      --accent-hover: #e52d4d;
+      --ok: #22c55e;
+      --err: #ef4444;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 40px 16px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 620px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    header h1 {
+      margin: 0 0 6px;
+      font-size: 26px;
+      letter-spacing: -0.02em;
+    }
+
+    header p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    input[type="text"],
+    input[type="url"],
+    select {
+      width: 100%;
+      padding: 11px 13px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: #10131a;
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+
+    input:focus, select:focus {
+      border-color: var(--accent);
+    }
+
+    .url-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    .url-row input { flex: 1; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    .checkbox-row input {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--accent);
+    }
+
+    button {
+      border: none;
+      border-radius: 9px;
+      padding: 11px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, opacity 0.15s;
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+      width: 100%;
+      padding: 13px;
+      font-size: 15px;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    .btn-secondary {
+      background: #252a37;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: #303748;
+    }
+
+    .preview {
+      display: none;
+      gap: 12px;
+      align-items: center;
+      background: #12151e;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+    }
+
+    .preview.show { display: flex; }
+
+    .preview img {
+      width: 112px;
+      height: 63px;
+      object-fit: cover;
+      border-radius: 6px;
+      flex-shrink: 0;
+    }
+
+    .preview-meta {
+      min-width: 0;
+    }
+
+    .preview-title {
+      font-size: 14px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .preview-sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+
+    .status {
+      display: none;
+      padding: 12px 14px;
+      border-radius: 9px;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .status.show { display: block; }
+    .status.info { background: #1c2436; border: 1px solid #2e3d5c; color: #c7d7fe; }
+    .status.ok { background: #12281d; border: 1px solid #1f5137; color: #86efac; }
+    .status.err { background: #2c1519; border: 1px solid #5c232c; color: #fca5a5; }
+
+    .downloads-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .downloads-header h2 {
+      margin: 0;
+      font-size: 15px;
+    }
+
+    .downloads-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .download-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: #12151e;
+      border: 1px solid var(--border);
+      font-size: 13px;
+    }
+
+    .download-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+    }
+
+    .download-size {
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .download-link {
+      color: #ff6b84;
+      text-decoration: none;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .download-link:hover { text-decoration: underline; }
+
+    .empty {
+      color: var(--muted);
+      font-size: 13px;
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>YouTube Clipper</h1>
+      <p>Paste a YouTube link and start/end timestamps to download just that clip.</p>
+    </header>
+
+    <form id="clip-form" class="card">
+      <div>
+        <label for="url">YouTube URL</label>
+        <div class="url-row">
+          <input id="url" type="url" placeholder="https://www.youtube.com/watch?v=..." required />
+          <button type="button" id="preview-btn" class="btn-secondary">Preview</button>
+        </div>
+      </div>
+
+      <div id="preview" class="preview">
+        <img id="preview-thumb" alt="Thumbnail" />
+        <div class="preview-meta">
+          <div id="preview-title" class="preview-title"></div>
+          <div id="preview-sub" class="preview-sub"></div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label for="start">Start Time (MM:SS or HH:MM:SS)</label>
+          <input id="start" type="text" placeholder="0:30" required />
+        </div>
+        <div>
+          <label for="end">End Time (MM:SS or HH:MM:SS)</label>
+          <input id="end" type="text" placeholder="1:15" required />
+        </div>
+      </div>
+
+      <div>
+        <label for="quality">Format &amp; Quality</label>
+        <select id="quality">
+          <option value="1080" selected>1080p (MP4)</option>
+          <option value="best">Best Video (MP4)</option>
+          <option value="720">720p (MP4)</option>
+          <option value="audio">Audio Only (MP3)</option>
+        </select>
+      </div>
+
+      <label class="checkbox-row">
+        <input id="exact-cuts" type="checkbox" checked />
+        <span>Frame-accurate cuts (re-encodes cut points so start/end are exact)</span>
+      </label>
+
+      <button type="submit" id="submit-btn" class="btn-primary">Download Clip</button>
+
+      <div id="status" class="status"></div>
+    </form>
+
+    <section class="card">
+      <div class="downloads-header">
+        <h2>Recent Clips</h2>
+        <span style="font-size:12px;color:var(--muted);">Saved in ~/yt-clipper/downloads</span>
+      </div>
+      <ul id="downloads-list" class="downloads-list"></ul>
+      <p id="empty-msg" class="empty">No clips downloaded yet.</p>
+    </section>
+  </div>
+
+  <script>
+    const form = document.getElementById("clip-form");
+    const urlInput = document.getElementById("url");
+    const startInput = document.getElementById("start");
+    const endInput = document.getElementById("end");
+    const qualitySelect = document.getElementById("quality");
+    const exactCutsInput = document.getElementById("exact-cuts");
+    const submitBtn = document.getElementById("submit-btn");
+    const previewBtn = document.getElementById("preview-btn");
+    const previewBox = document.getElementById("preview");
+    const previewThumb = document.getElementById("preview-thumb");
+    const previewTitle = document.getElementById("preview-title");
+    const previewSub = document.getElementById("preview-sub");
+    const statusBox = document.getElementById("status");
+    const downloadsList = document.getElementById("downloads-list");
+    const emptyMsg = document.getElementById("empty-msg");
+
+    function setStatus(type, message) {
+      statusBox.className = `status show ${type}`;
+      statusBox.textContent = message;
+    }
+
+    function formatBytes(bytes) {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function formatDuration(sec) {
+      if (sec == null) return "";
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = Math.floor(sec % 60);
+      return h
+        ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+        : `${m}:${String(s).padStart(2, "0")}`;
+    }
+
+    async function loadDownloads() {
+      try {
+        const res = await fetch("/api/downloads");
+        const data = await res.json();
+        downloadsList.innerHTML = "";
+        if (!data.files || data.files.length === 0) {
+          emptyMsg.style.display = "block";
+          return;
+        }
+        emptyMsg.style.display = "none";
+        for (const f of data.files) {
+          const li = document.createElement("li");
+          li.className = "download-item";
+          li.innerHTML = `
+            <span class="download-name" title="${f.filename}">${f.filename}</span>
+            <span class="download-size">${formatBytes(f.size_bytes)}</span>
+            <a class="download-link" href="${f.download_url}">Download</a>
+          `;
+          downloadsList.appendChild(li);
+        }
+      } catch (_) {}
+    }
+
+    previewBtn.addEventListener("click", async () => {
+      const url = urlInput.value.trim();
+      if (!url) return;
+      previewBtn.disabled = true;
+      previewBtn.textContent = "Loading...";
+      try {
+        const res = await fetch(`/api/info?url=${encodeURIComponent(url)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not load video info.");
+        previewThumb.src = data.thumbnail || "";
+        previewTitle.textContent = data.title || "Untitled";
+        previewSub.textContent = [
+          data.uploader,
+          data.duration ? `Duration: ${formatDuration(data.duration)}` : "",
+        ]
+          .filter(Boolean)
+          .join(" • ");
+        previewBox.classList.add("show");
+      } catch (err) {
+        setStatus("err", err.message);
+      } finally {
+        previewBtn.disabled = false;
+        previewBtn.textContent = "Preview";
+      }
+    });
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Downloading & clipping...";
+      setStatus("info", "Fetching clip from YouTube — this may take a few seconds...");
+
+      try {
+        const res = await fetch("/api/clip", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: urlInput.value.trim(),
+            start: startInput.value.trim(),
+            end: endInput.value.trim(),
+            quality: qualitySelect.value,
+            exact_cuts: exactCutsInput.checked,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to download clip.");
+
+        setStatus("ok", `Done! Saved "${data.filename}" (${formatBytes(data.size_bytes)}). Starting download...`);
+        await loadDownloads();
+
+        // Trigger browser download
+        const a = document.createElement("a");
+        a.href = data.download_url;
+        a.download = data.filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } catch (err) {
+        setStatus("err", err.message);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Download Clip";
+      }
+    });
+
+    loadDownloads();
+  </script>
+</body>
+</html>
