@@ -11,7 +11,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -77,6 +80,175 @@ def sanitize_filename(name: str) -> str:
 def is_valid_url(url: str) -> bool:
     parsed = urlparse(url.strip())
     return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
+class ClipError(Exception):
+    """A clip could not be produced; the message is shown to the user."""
+
+
+class FragmentUnavailable(Exception):
+    """The stream has no DASH fragments, so the normal download path must be used."""
+
+
+def get_live_status(yt_dlp: str, url: str) -> str | None:
+    try:
+        proc = subprocess.run(
+            [yt_dlp, "--no-playlist", "--skip-download", "--print", "live_status", url],
+            capture_output=True, text=True, env=ENV, timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    if proc.returncode != 0:
+        return None
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    return lines[-1] if lines else None
+
+
+def fetch_url(url: str, dest: Path) -> None:
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as f:
+        shutil.copyfileobj(resp, f)
+
+
+def probe_fragment(path: Path) -> tuple[float, float]:
+    """Return (start_time, duration_field) for a downloaded fragment, as reported by ffprobe."""
+    proc = subprocess.run(
+        [find_bin("ffprobe") or "ffprobe", "-v", "error", "-show_entries",
+         "format=start_time,duration", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True, env=ENV, timeout=30,
+    )
+    parts = [p for p in proc.stdout.strip().split(",") if p]
+    if proc.returncode != 0 or len(parts) < 2:
+        raise ClipError("Could not read a downloaded stream fragment.")
+    return float(parts[0]), float(parts[1])
+
+
+def fragment_length(start: float, field: float) -> float:
+    """Fragments are ~5 s; ffprobe may report the end time instead of the duration."""
+    for candidate in (field - start, field):
+        if 1.0 <= candidate <= 30.0:
+            return candidate
+    return 5.0
+
+
+def clip_from_fragments(yt_dlp: str, url: str, start_sec: float, end_sec: float,
+                        quality: str, out_path: Path) -> None:
+    """Clip a post-live (manifestless) replay by fetching its DASH fragments directly.
+
+    yt-dlp's --download-sections cannot cut these streams, so we read the fragment
+    list from yt-dlp's metadata and stitch/trim the needed fragments with ffmpeg.
+    Raises FragmentUnavailable if the stream isn't fragment-based, ClipError on failure.
+    """
+    audio_only = quality == "audio"
+    if audio_only:
+        fmt = "bestaudio[protocol!*=m3u8]/bestaudio"
+    else:
+        height = {"1080": "[height<=1080]", "720": "[height<=720]"}.get(quality, "")
+        fmt = f"bestvideo{height}+bestaudio/best{height}"
+
+    proc = subprocess.run(
+        [yt_dlp, "--no-playlist", "--skip-download", "--dump-json", "-f", fmt, url],
+        capture_output=True, text=True, env=ENV, timeout=120,
+    )
+    if proc.returncode != 0:
+        raise ClipError("Could not read stream details for this video.")
+    info = json.loads(proc.stdout)
+    selected = info.get("requested_formats") or [info]
+
+    audio = next((f for f in selected
+                  if f.get("vcodec") in (None, "none") and f.get("acodec") not in (None, "none")), None)
+    video = None if audio_only else next(
+        (f for f in selected if f.get("vcodec") not in (None, "none")), None)
+
+    if not audio or not audio.get("fragments") or (not audio_only and (not video or not video.get("fragments"))):
+        raise FragmentUnavailable()
+
+    audio_frags = audio["fragments"]
+    video_frags = video["fragments"] if video else None
+    total = min(len(audio_frags), len(video_frags) if video_frags else len(audio_frags))
+    ref_frags = video_frags or audio_frags
+
+    tmp = Path(tempfile.mkdtemp(prefix="clipfrag_"))
+    try:
+        # Find which fragment holds start_sec, with one fragment of margin on each side
+        ref_index = min(total - 1, max(0, int(start_sec // 5)))
+        sample = tmp / "sample"
+        fetch_url(ref_frags[ref_index]["url"], sample)
+        sample_start, sample_field = probe_fragment(sample)
+        frag_len = fragment_length(sample_start, sample_field)
+        shift = round((start_sec - sample_start) / frag_len)
+        first = max(0, ref_index + shift - 1)
+        last = min(total - 1, first + int((end_sec - start_sec) // frag_len) + 3)
+
+        a_paths, v_paths = [], []
+        for idx in range(first, last + 1):
+            ap = tmp / f"a_{idx}"
+            fetch_url(audio_frags[idx]["url"], ap)
+            a_paths.append(ap)
+            if video_frags:
+                vp = tmp / f"v_{idx}"
+                fetch_url(video_frags[idx]["url"], vp)
+                v_paths.append(vp)
+
+        a_start = probe_fragment(a_paths[0])[0]
+        v_start = probe_fragment(v_paths[0])[0] if v_paths else a_start
+
+        clip_len = end_sec - start_sec
+        cmd = [find_bin("ffmpeg") or "ffmpeg", "-y", "-loglevel", "error"]
+        for p in v_paths:
+            cmd += ["-i", str(p)]
+        for p in a_paths:
+            cmd += ["-i", str(p)]
+
+        n_v, n_a = len(v_paths), len(a_paths)
+        filters = []
+        if v_paths:
+            v_in = "".join(f"[{i}:v:0]" for i in range(n_v))
+            filters.append(
+                f"{v_in}concat=n={n_v}:v=1:a=0,"
+                f"trim=start={max(0.0, start_sec - v_start):.3f}:duration={clip_len:.3f},"
+                f"setpts=PTS-STARTPTS[v]"
+            )
+        a_in = "".join(f"[{n_v + i}:a:0]" for i in range(n_a))
+        filters.append(
+            f"{a_in}concat=n={n_a}:v=0:a=1,"
+            f"atrim=start={max(0.0, start_sec - a_start):.3f}:duration={clip_len:.3f},"
+            f"asetpts=PTS-STARTPTS[a]"
+        )
+        cmd += ["-filter_complex", ";".join(filters), "-map", "[a]"]
+        if v_paths:
+            cmd += ["-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-preset", "fast", "-crf", "20", "-c:a", "aac", "-b:a", "128k",
+                    "-movflags", "+faststart"]
+        else:
+            cmd += ["-vn", "-c:a", "libmp3lame", "-q:a", "0"]
+        cmd.append(str(out_path))
+
+        run = subprocess.run(cmd, capture_output=True, text=True, env=ENV, timeout=900)
+        if run.returncode != 0:
+            out_path.unlink(missing_ok=True)
+            raise ClipError("Could not assemble the clip from the stream fragments.")
+
+        # Verify the output really has the expected media and length
+        ffprobe = find_bin("ffprobe") or "ffprobe"
+        kinds = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(out_path)],
+            capture_output=True, text=True, env=ENV, timeout=30,
+        ).stdout.split()
+        dur_out = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out_path)],
+            capture_output=True, text=True, env=ENV, timeout=30,
+        ).stdout.strip()
+        expected = "audio" if audio_only else "video"
+        if expected not in kinds or not dur_out or abs(float(dur_out) - clip_len) > 1.0:
+            out_path.unlink(missing_ok=True)
+            raise ClipError("The clip came out incomplete. The stream may not be available yet — try again later.")
+    except (ClipError, FragmentUnavailable):
+        raise
+    except Exception as exc:
+        raise ClipError(f"Could not download the stream fragments: {exc}") from exc
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 class ClipperHandler(BaseHTTPRequestHandler):
@@ -237,6 +409,16 @@ class ClipperHandler(BaseHTTPRequestHandler):
 
         self.send_json({"error": "Not found"}, 404)
 
+    def send_clip_result(self, output_file: Path) -> None:
+        self.send_json(
+            {
+                "filename": output_file.name,
+                "size_bytes": output_file.stat().st_size,
+                "download_url": f"/downloads/{quote(output_file.name)}",
+                "saved_path": str(output_file),
+            }
+        )
+
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path != "/api/clip":
@@ -301,6 +483,21 @@ class ClipperHandler(BaseHTTPRequestHandler):
         unique_suffix = int(time.time())
         base_name = f"{title}_{ts_tag}_{unique_suffix}"
         out_template = str(DOWNLOADS_DIR / f"{base_name}.%(ext)s")
+
+        # yt-dlp's section download can't cut post-live replays, so clip those from fragments
+        if get_live_status(yt_dlp, url) == "post_live":
+            ext = "mp3" if quality == "audio" else "mp4"
+            fragment_out = DOWNLOADS_DIR / f"{base_name}.{ext}"
+            try:
+                clip_from_fragments(yt_dlp, url, start_sec, end_sec, quality, fragment_out)
+            except FragmentUnavailable:
+                pass  # no fragment streams for this format; use the normal path below
+            except ClipError as exc:
+                self.send_json({"error": str(exc)}, 500)
+                return
+            else:
+                self.send_clip_result(fragment_out)
+                return
 
         cmd = [
             yt_dlp,
@@ -433,14 +630,7 @@ class ClipperHandler(BaseHTTPRequestHandler):
             )
             return
 
-        self.send_json(
-            {
-                "filename": output_file.name,
-                "size_bytes": output_file.stat().st_size,
-                "download_url": f"/downloads/{quote(output_file.name)}",
-                "saved_path": str(output_file),
-            }
-        )
+        self.send_clip_result(output_file)
 
 
 def main() -> None:
