@@ -161,12 +161,47 @@ class ClipperHandler(BaseHTTPRequestHandler):
                     return
 
                 info = json.loads(proc.stdout)
+                live_status = info.get("live_status")
+                is_live = bool(info.get("is_live"))
+
+                if live_status == "post_live":
+                    ready_to_download = False
+                    status_level = "not_ready"
+                    status_label = "Not ready — Processing by YouTube"
+                    status_message = (
+                        "This livestream recently ended and YouTube is still processing it. "
+                        "Clips may fail or come out empty — try again later."
+                    )
+                elif live_status == "is_upcoming":
+                    ready_to_download = False
+                    status_level = "not_ready"
+                    status_label = "Not ready — Upcoming"
+                    status_message = "This video hasn't started yet and cannot be downloaded."
+                elif live_status == "is_live" or is_live:
+                    ready_to_download = False
+                    status_level = "warning"
+                    status_label = "Live Stream"
+                    status_message = (
+                        "This video is currently live. Clipping specific timestamps may fail "
+                        "until the stream ends and finishes processing."
+                    )
+                else:
+                    ready_to_download = True
+                    status_level = "ready"
+                    status_label = "Ready to download"
+                    status_message = "Video is fully processed and ready to clip."
+
                 self.send_json(
                     {
                         "title": info.get("title", "Unknown title"),
                         "duration": info.get("duration"),
                         "thumbnail": info.get("thumbnail"),
                         "uploader": info.get("uploader"),
+                        "live_status": live_status,
+                        "ready_to_download": ready_to_download,
+                        "status_level": status_level,
+                        "status_label": status_label,
+                        "status_message": status_message,
                     }
                 )
             except subprocess.TimeoutExpired:
