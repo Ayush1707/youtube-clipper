@@ -32,5 +32,3 @@ To stop the tool, just close the terminal window (or press **`Ctrl + C`**).
 - **Video says "Not ready — Processing by YouTube"?** That happens right after a livestream ends. Wait a bit and click **Check Status** again.
 - **Port 8765 already in use?** Run `PORT=9000 ./start.sh` (Mac/Linux) or set `PORT=9000` before running `YouTube Clipper.bat` (Windows).
 - **Downloads stop working after a few months?** YouTube updates periodically — run `brew upgrade yt-dlp` (Mac) or `winget upgrade yt-dlp.yt-dlp` (Windows).
-
-<!-- TEMP update-test line, will be reverted -->
