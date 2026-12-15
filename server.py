@@ -337,12 +337,13 @@ class ClipperHandler(BaseHTTPRequestHandler):
                 is_live = bool(info.get("is_live"))
 
                 if live_status == "post_live":
-                    ready_to_download = False
-                    status_level = "not_ready"
-                    status_label = "Not ready — Processing by YouTube"
+                    # Clipped straight from the stream fragments, so downloads work now
+                    ready_to_download = True
+                    status_level = "warning"
+                    status_label = "Replay still processing"
                     status_message = (
-                        "This livestream recently ended and YouTube is still processing it. "
-                        "Clips may fail or come out empty — try again later."
+                        "This livestream just ended. Clips are cut directly from the stream, "
+                        "so you can download now. If a clip fails, try again in a few minutes."
                     )
                 elif live_status == "is_upcoming":
                     ready_to_download = False
