@@ -375,6 +375,28 @@ class ClipperHandler(BaseHTTPRequestHandler):
             return
 
         output_file = matches[0]
+
+        # Reject empty or video-less output (e.g. live stream time not yet available)
+        has_media = False
+        if output_file.stat().st_size > 5000:
+            probe = subprocess.run(
+                [find_bin("ffprobe") or "ffprobe", "-v", "error",
+                 "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(output_file)],
+                capture_output=True, text=True, env=ENV, timeout=30,
+            )
+            kinds = set(probe.stdout.split())
+            has_media = "video" in kinds
+        if not has_media:
+            for stray in DOWNLOADS_DIR.glob(f"{base_name}.*"):
+                stray.unlink(missing_ok=True)
+            self.send_json(
+                {"error": "The clip came out empty (no video). If this is a live stream, "
+                          "the requested time may not be recorded yet. Try again later "
+                          "or pick an earlier time."},
+                500,
+            )
+            return
+
         self.send_json(
             {
                 "filename": output_file.name,
