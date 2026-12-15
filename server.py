@@ -411,7 +411,8 @@ class ClipperHandler(BaseHTTPRequestHandler):
 
         output_file = matches[0]
 
-        # Reject empty or video-less output (e.g. live stream time not yet available)
+        # Reject empty output (e.g. live stream time not yet available)
+        expected_kind = "audio" if quality == "audio" else "video"
         has_media = False
         if output_file.stat().st_size > 5000:
             probe = subprocess.run(
@@ -420,12 +421,12 @@ class ClipperHandler(BaseHTTPRequestHandler):
                 capture_output=True, text=True, env=ENV, timeout=30,
             )
             kinds = set(probe.stdout.split())
-            has_media = "video" in kinds
+            has_media = expected_kind in kinds
         if not has_media:
             for stray in DOWNLOADS_DIR.glob(f"{base_name}.*"):
                 stray.unlink(missing_ok=True)
             self.send_json(
-                {"error": "The clip came out empty (no video). If this is a live stream, "
+                {"error": f"The clip came out empty (no {expected_kind}). If this is a live stream, "
                           "the requested time may not be recorded yet. Try again later "
                           "or pick an earlier time."},
                 500,
