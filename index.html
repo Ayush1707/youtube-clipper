@@ -334,7 +334,7 @@
         <span>Frame-accurate cuts (re-encodes cut points so start/end are exact)</span>
       </label>
 
-      <button type="submit" id="submit-btn" class="btn-primary">Download Clip</button>
+      <button type="submit" id="submit-btn" class="btn-primary" disabled>Download Clip</button>
 
       <div id="status" class="status"></div>
     </form>
@@ -370,6 +370,12 @@
     let checkController = null;
     let checkTimer = null;
     let lastCheckedUrl = "";
+    let isVideoReady = false;
+
+    function setDownloadEnabled(enabled) {
+      isVideoReady = Boolean(enabled);
+      submitBtn.disabled = !isVideoReady;
+    }
 
     function setVideoStatus(level, label, message) {
       videoStatusBox.className = `video-status show ${level}`;
@@ -389,6 +395,7 @@
       videoStatusBox.className = "video-status";
       videoStatusBox.textContent = "";
       previewBox.classList.remove("show");
+      setDownloadEnabled(false);
     }
 
     function looksLikeYouTubeUrl(value) {
@@ -419,6 +426,7 @@
       previewBtn.disabled = true;
       previewBtn.textContent = "Checking...";
       previewBox.classList.remove("show");
+      setDownloadEnabled(false);
       setVideoStatus("checking", "Checking video status...", "Fetching details from YouTube");
 
       try {
@@ -443,8 +451,10 @@
           data.status_label || "Ready to download",
           data.status_message || ""
         );
+        setDownloadEnabled(Boolean(data.ready_to_download));
       } catch (err) {
         if (err.name === "AbortError") return;
+        setDownloadEnabled(false);
         setVideoStatus("not_ready", "Could not check video", err.message);
       } finally {
         previewBtn.disabled = false;
@@ -501,6 +511,9 @@
     urlInput.addEventListener("input", () => {
       clearTimeout(checkTimer);
       const val = urlInput.value.trim();
+      if (val !== lastCheckedUrl) {
+        setDownloadEnabled(false);
+      }
       if (!val) {
         lastCheckedUrl = "";
         clearVideoStatus();
@@ -553,7 +566,7 @@
       } catch (err) {
         setStatus("err", err.message);
       } finally {
-        submitBtn.disabled = false;
+        submitBtn.disabled = !isVideoReady;
         submitBtn.textContent = "Download Clip";
       }
     });
