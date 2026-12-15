@@ -24,6 +24,7 @@ DOWNLOADS_DIR = BASE_DIR / "downloads"
 DOWNLOADS_DIR.mkdir(exist_ok=True)
 
 PORT = int(os.environ.get("PORT", "8765"))
+MAX_CLIP_SECONDS = int(os.environ.get("MAX_CLIP_SECONDS", "1800"))  # 30 min max per clip
 
 # Ensure Homebrew binaries are discoverable regardless of shell PATH
 EXTRA_PATHS = ["/opt/homebrew/bin", "/usr/local/bin"]
@@ -454,6 +455,13 @@ class ClipperHandler(BaseHTTPRequestHandler):
         if end_sec <= start_sec:
             self.send_json(
                 {"error": "End time must be greater than start time."}, 400
+            )
+            return
+
+        if (end_sec - start_sec) > MAX_CLIP_SECONDS:
+            max_min = MAX_CLIP_SECONDS // 60
+            self.send_json(
+                {"error": f"Clip length cannot exceed {max_min} minutes."}, 400
             )
             return
 
